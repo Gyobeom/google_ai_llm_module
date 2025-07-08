@@ -9,6 +9,7 @@ import amqp from 'amqplib';
 import Redis from 'ioredis';
 import startBackgroundTask from './taskScheduler';
 import cors from 'cors';
+import { stringify } from 'csv-stringify';
 
 
 const app = express();
@@ -228,6 +229,48 @@ app.get('/api/llm-request/status', async (req: Request, res: Response) => {
   } catch (error) {
     logger.error(`Error getting status for UUID: ${uuid}`, error);
     res.status(500).send('An error occurred while retrieving the status.');
+  } finally {
+    if (mongoClient) {
+      await mongoClient.close();
+    }
+  }
+});
+
+app.get('/api/llm-request/download-csv/:uuid', async (req: Request, res: Response) => {
+  const { uuid } = req.params;
+
+  if (!uuid) {
+    logger.warn('UUID is missing from download-csv request');
+    res.status(400).send('UUID is required.');
+    return;
+  }
+
+  let mongoClient: MongoClient | undefined;
+  try {
+    mongoClient = new MongoClient(mongoUrl);
+    await mongoClient.connect();
+    const db = mongoClient.db(dbName);
+    const collection = db.collection(uuid);
+
+    res.setHeader('Content-Type', 'text/csv; charset=UTF-8');
+    res.setHeader('Content-Disposition', `attachment; filename=${uuid}.csv`);
+    // UTF-8 BOM 추가
+    res.write('\uFEFF');
+
+    const stringifier = stringify({ header: true });
+    stringifier.pipe(res);
+
+    const cursor = collection.find({ result: { $exists: true } });
+    for await (const doc of cursor) {
+      logger.info(`Processing document for CSV: ${JSON.stringify(doc)}`);
+      const { seq, context, result } = doc;
+      stringifier.write({ seq, context, result });
+    }
+    stringifier.end();
+    logger.info(`CSV stream ended for UUID: ${uuid}`);
+  } catch (error) {
+    logger.error(`Error downloading CSV for UUID: ${uuid}:`, error);
+    res.status(500).send('An error occurred while generating the CSV.');
   } finally {
     if (mongoClient) {
       await mongoClient.close();
