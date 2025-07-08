@@ -313,7 +313,7 @@ app.get('/api/llm-request/download-csv/:uuid', async (req: Request, res: Respons
   }
 });
 
-app.listen(port, () => {
+app.listen(port, '0.0.0.0', () => {
   logger.info(`Server running at http://localhost:${port}`);
   startBackgroundTask();
 });
