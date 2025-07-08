@@ -10,6 +10,7 @@ import Redis from 'ioredis';
 import startBackgroundTask from './taskScheduler';
 import cors from 'cors';
 import { stringify } from 'csv-stringify';
+import crypto from 'crypto';
 
 
 const app = express();
@@ -36,35 +37,43 @@ app.get('/', (req: Request, res: Response) => {
 const insertMongoDB = async (collectionName: string, documents: any) => {
   const client = new MongoClient(mongoUrl);
   try {
+    logger.info(`MongoDB에 연결하여 컬렉션 '${collectionName}'에 문서 삽입을 시도합니다.`);
     await client.connect();
     const db = client.db(dbName);
     const collection = db.collection(collectionName);
-    await collection.insertMany(documents);
+    const result = await collection.insertMany(documents);
+    logger.info(`컬렉션 '${collectionName}'에 ${result.insertedCount}개의 문서가 성공적으로 삽입되었습니다.`);
   } catch (err) {
-    logger.error(err);
+    logger.error(`MongoDB에 문서 삽입 중 오류 발생: ${err}`);
   } finally {
     await client.close();
+    logger.info('MongoDB 연결이 종료되었습니다.');
   }
 }
 
 const sendToRabbitMQ = async (messages: any[]) => {
   let connection;
   try {
+    logger.info('RabbitMQ 연결을 시도합니다.');
     connection = await amqp.connect(rabbitmqUrl);
     const channel = await connection.createChannel();
+    logger.info('RabbitMQ에 성공적으로 연결되었고 채널이 생성되었습니다.');
     await channel.assertQueue(queueName, { durable: true });
+    logger.info(`RabbitMQ 큐 '${queueName}'가 성공적으로 선언되었습니다.`);
 
     for (let message of messages) {
       message._id = message._id.toString();
       channel.sendToQueue(queueName, Buffer.from(JSON.stringify(message)), { persistent: true });
-      logger.info(`Sent message to RabbitMQ: ${JSON.stringify(message._id)}`);
+      logger.info(`RabbitMQ에 메시지 전송: ${JSON.stringify(message._id)}`);
     }
     await channel.close();
+    logger.info('RabbitMQ 채널이 닫혔습니다.');
   } catch (error) {
-    logger.error('Error sending message to RabbitMQ:', error);
+    logger.error(`RabbitMQ 메시지 전송 중 오류 발생: ${error}`);
   } finally {
     if (connection) {
       await connection.close();
+      logger.info('RabbitMQ 연결이 종료되었습니다.');
     }
   }
 };
@@ -78,6 +87,7 @@ const processCsv = (filePath: string, uuid: string, apiKey: string, prompt: stri
   return new Promise<void>((resolve, reject) => {
     let totalTasks = 0;
     const documents: any[] = [];
+    logger.info(`CSV 파일 처리 시작: ${filePath} (UUID: ${uuid})`);
     fs.createReadStream(filePath)
       .pipe(iconv.decodeStream('euc-kr'))
       .pipe(csv())
@@ -90,49 +100,57 @@ const processCsv = (filePath: string, uuid: string, apiKey: string, prompt: stri
           document.context = data.context;
           document.length_count = data.context.length;
         }
-        documents.push(document); // No longer pushing to results array as data is sent to RabbitMQ directly
+        documents.push(document);
         totalTasks++;
         if (documents.length > 100) {
+          logger.info(`CSV 데이터 일시 중지 및 ${documents.length}개 문서 디스패치 (UUID: ${uuid})`);
           this.pause();
           await saveAndDispatchMessages(uuid, documents);
           documents.length = 0;
           this.resume();
+          logger.info(`CSV 데이터 처리 재개 (UUID: ${uuid})`);
         }
       })
       .on('end', async () => {
         try {
           if (documents.length > 0) {
+            logger.info(`CSV 파일 처리 종료: 남은 ${documents.length}개 문서 디스패치 (UUID: ${uuid})`);
             await saveAndDispatchMessages(uuid, documents);
           }
-          // Update total_tasks in Redis after all CSV rows are processed
           await redis.hset(uuid, 'total_tasks', totalTasks);
-          fs.unlinkSync(filePath); // Clean up the uploaded file
+          fs.unlinkSync(filePath);
+          logger.info(`CSV 파일 처리 완료 및 임시 파일 삭제: ${filePath} (UUID: ${uuid})`);
           resolve();
         } catch (error) {
+          logger.error(`CSV 파일 처리 중 오류 발생 (end 이벤트): ${error} (UUID: ${uuid})`);
           reject(error);
         }
       })
       .on('error', (error) => {
+        logger.error(`CSV 파일 스트림 오류 발생: ${error} (UUID: ${uuid})`);
         reject(error);
       });
   });
 };
 
 app.post('/api/llm-request', upload.single('file'), async (req: Request, res: Response) => {
-  const { apiKey, uuid, name, memo, prompt, email } = req.body;
+  const { apiKey, name, memo, prompt, email } = req.body;
   const csvFile = req.file;
+  const uuid = crypto.randomUUID(); // Generate UUID here
 
-  if (!uuid || !csvFile) {
-    logger.warn('UUID or CSV file is missing');
-    res.status(400).send('UUID and CSV file are required.');
+  logger.info(`새로운 LLM 요청 접수 (UUID: ${uuid})`);
+
+  if (!csvFile) {
+    logger.warn(`CSV 파일 누락: LLM 요청 처리 불가 (UUID: ${uuid})`);
+    res.status(400).send('CSV 파일이 필요합니다.');
     return;
   }
   try {
-    logger.info(`Processing request for UUID: ${uuid}`);
+    logger.info(`UUID: ${uuid}에 대한 요청 처리 시작`);
 
     // Initialize Redis state for this UUID
     await redis.hset(uuid, 'total_tasks', 0, 'processed_task', 0, 'error_tasks', 0, 'cancel_tasks', 0, 'status', 'pending', 'name', name, 'memo', memo, 'email', email, 'email_sent', 'pending');
-    logger.info(`Redis state initialized for UUID: ${uuid}`);
+    logger.info(`UUID: ${uuid}에 대한 Redis 상태가 초기화되었습니다.`);
 
     await insertMongoDB(uuid, [{
       type: 'metadata',
@@ -142,36 +160,42 @@ app.post('/api/llm-request', upload.single('file'), async (req: Request, res: Re
       email,
       createdAt: new Date()
     }])
+    logger.info(`UUID: ${uuid}에 대한 메타데이터가 MongoDB에 저장되었습니다.`);
 
     await processCsv(csvFile.path, uuid, apiKey, prompt);
+    logger.info(`UUID: ${uuid}에 대한 CSV 파일 처리가 완료되었습니다.`);
 
-    res.status(201).send(`LLM request processed and data stored.`);
+    res.status(201).send({ message: 'LLM 요청이 처리되었고 데이터가 저장되었습니다.', uuid });
+    logger.info(`UUID: ${uuid}에 대한 LLM 요청이 성공적으로 응답되었습니다.`);
 
   } catch (error) {
-    logger.error('Error processing request:', error);
-    res.status(500).send('An error occurred while processing your request.');
+    logger.error(`UUID: ${uuid}에 대한 요청 처리 중 오류 발생: ${error}`);
+    res.status(500).send('요청 처리 중 오류가 발생했습니다.');
     // Clean up the file in case of an error
     if (csvFile) {
       fs.unlinkSync(csvFile.path);
+      logger.warn(`오류 발생으로 인해 임시 파일 삭제: ${csvFile.path} (UUID: ${uuid})`);
     }
   }
 });
 
 app.post('/api/llm-request/cancel', async (req: Request, res: Response) => {
   const { uuid } = req.body;
+  logger.info(`LLM 요청 취소 요청 접수 (UUID: ${uuid})`);
   if (!uuid) {
-    logger.warn('UUID is missing from cancel request');
-    res.status(400).send('UUID is required.');
+    logger.warn('취소 요청에 UUID가 누락되었습니다.');
+    res.status(400).send('UUID가 필요합니다.');
+    return;
   }
 
   try {
-    logger.info(`Canceling request for UUID: ${uuid}`);
+    logger.info(`UUID: ${uuid}에 대한 요청 취소 처리 시작`);
     await redis.hset(uuid, 'status', 'cancel');
-    logger.info(`Request for UUID: ${uuid} has been canceled.`);
-    res.send(`Request for UUID: ${uuid} has been canceled.`);
+    logger.info(`UUID: ${uuid}에 대한 요청이 성공적으로 취소되었습니다.`);
+    res.send(`UUID: ${uuid}에 대한 요청이 취소되었습니다.`);
   } catch (error) {
-    logger.error(`Error canceling request for UUID: ${uuid}`, error);
-    res.status(500).send('An error occurred while canceling the request.');
+    logger.error(`UUID: ${uuid}에 대한 요청 취소 중 오류 발생: ${error}`);
+    res.status(500).send('요청 취소 중 오류가 발생했습니다.');
   }
 });
 
@@ -181,9 +205,12 @@ app.get('/api/llm-request/status', async (req: Request, res: Response) => {
   const limit = parseInt(req.query.limit as string) || 10;
   const skip = (page - 1) * limit;
 
+  logger.info(`LLM 요청 상태 조회 요청 접수 (UUID: ${uuid}, 페이지: ${page}, 제한: ${limit})`);
+
   if (!uuid) {
-    logger.warn('UUID is missing from status request');
-    res.status(400).send('UUID is required.');
+    logger.warn('상태 조회 요청에 UUID가 누락되었습니다.');
+    res.status(400).send('UUID가 필요합니다.');
+    return;
   }
 
   let mongoClient: MongoClient | undefined;
@@ -191,8 +218,9 @@ app.get('/api/llm-request/status', async (req: Request, res: Response) => {
     const hsetData = await redis.hgetall(uuid as string);
 
     if (Object.keys(hsetData).length === 0) {
-      logger.warn(`Status request for non-existent UUID: ${uuid}`);
-      res.status(404).send('UUID not found.');
+      logger.warn(`Redis에서 UUID: ${uuid}에 대한 상태 정보를 찾을 수 없습니다.`);
+      res.status(404).send('UUID를 찾을 수 없습니다.');
+      return;
     }
 
     const { name, memo, processed_task, error_tasks, cancel_tasks, total_tasks, status } = hsetData;
@@ -226,9 +254,10 @@ app.get('/api/llm-request/status', async (req: Request, res: Response) => {
         total_pages: Math.ceil(totalMongoDocuments / limit),
       },
     });
+    logger.info(`UUID: ${uuid}에 대한 상태 정보가 성공적으로 조회되었습니다.`);
   } catch (error) {
-    logger.error(`Error getting status for UUID: ${uuid}`, error);
-    res.status(500).send('An error occurred while retrieving the status.');
+    logger.error(`UUID: ${uuid}에 대한 상태 조회 중 오류 발생: ${error}`);
+    res.status(500).send('상태 조회 중 오류가 발생했습니다.');
   } finally {
     if (mongoClient) {
       await mongoClient.close();
@@ -239,18 +268,22 @@ app.get('/api/llm-request/status', async (req: Request, res: Response) => {
 app.get('/api/llm-request/download-csv/:uuid', async (req: Request, res: Response) => {
   const { uuid } = req.params;
 
+  logger.info(`CSV 다운로드 요청 접수 (UUID: ${uuid})`);
+
   if (!uuid) {
-    logger.warn('UUID is missing from download-csv request');
-    res.status(400).send('UUID is required.');
+    logger.warn('CSV 다운로드 요청에 UUID가 누락되었습니다.');
+    res.status(400).send('UUID가 필요합니다.');
     return;
   }
 
   let mongoClient: MongoClient | undefined;
   try {
     mongoClient = new MongoClient(mongoUrl);
+    logger.info(`MongoDB 연결 시도 (CSV 다운로드, UUID: ${uuid})`);
     await mongoClient.connect();
     const db = mongoClient.db(dbName);
     const collection = db.collection(uuid);
+    logger.info(`MongoDB에 성공적으로 연결되었습니다. 컬렉션 '${uuid}' 사용.`);
 
     res.setHeader('Content-Type', 'text/csv; charset=UTF-8');
     res.setHeader('Content-Disposition', `attachment; filename=${uuid}.csv`);
@@ -261,19 +294,21 @@ app.get('/api/llm-request/download-csv/:uuid', async (req: Request, res: Respons
     stringifier.pipe(res);
 
     const cursor = collection.find({ result: { $exists: true } });
+    logger.info(`CSV 스트림 시작 (UUID: ${uuid})`);
     for await (const doc of cursor) {
-      logger.info(`Processing document for CSV: ${JSON.stringify(doc)}`);
+      logger.info(`CSV용 문서 처리: ${JSON.stringify(doc)}`);
       const { seq, context, result } = doc;
       stringifier.write({ seq, context, result });
     }
     stringifier.end();
-    logger.info(`CSV stream ended for UUID: ${uuid}`);
+    logger.info(`CSV 스트림 종료 (UUID: ${uuid})`);
   } catch (error) {
-    logger.error(`Error downloading CSV for UUID: ${uuid}:`, error);
-    res.status(500).send('An error occurred while generating the CSV.');
+    logger.error(`UUID: ${uuid}에 대한 CSV 다운로드 중 오류 발생: ${error}`);
+    res.status(500).send('CSV 생성 중 오류가 발생했습니다.');
   } finally {
     if (mongoClient) {
       await mongoClient.close();
+      logger.info(`MongoDB 연결 종료 (CSV 다운로드, UUID: ${uuid})`);
     }
   }
 });
