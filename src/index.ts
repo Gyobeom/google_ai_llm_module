@@ -360,5 +360,3 @@ app.listen(port, '0.0.0.0', () => {
   logger.info(`Server running at http://localhost:${port}`);
   startBackgroundTask();
 });
-
-startBackgroundTask();

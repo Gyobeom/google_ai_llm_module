@@ -62,7 +62,7 @@ const startBackgroundTask = () => {
               if (hsetData.status === 'success' && hsetData.email_sent !== 'sent') {
                 logger.info(`작업-UUID: ${key} 요청 수행 완료 됐습니다. 이메일 발송을 진행합니다.`);
                 const dashboardUrl = 'http://211.39.140.247:5173'; // TODO: Replace with your actual dashboard URL
-                if (hsetData.email && hsetData.email_sent !== 'sent') {
+                if (hsetData.email) {
                   await sendCompletionEmail(hsetData.email, key, hsetData.memo || '', dashboardUrl);
                 } else if (hsetData.email_sent === 'sent') {
                   logger.info(`이메일-UUID: ${key} 이미 발송된 UUID 입니다. 이메일 알림을 스킵합니다.`);
