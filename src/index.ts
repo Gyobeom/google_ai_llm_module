@@ -150,7 +150,8 @@ app.post('/api/llm-request', upload.single('file'), async (req: Request, res: Re
 
     // Initialize Redis state for this UUID
     await redis.hset(uuid, 'total_tasks', 0, 'processed_task', 0, 'error_tasks', 0, 'cancel_tasks', 0, 'status', 'pending', 'name', name, 'memo', memo, 'email', email, 'email_sent', 'pending');
-    logger.info(`UUID: ${uuid}에 대한 Redis 상태가 초기화되었습니다.`);
+    await redis.sadd(`email:${email}`, uuid); // 이메일을 키로 사용하여 Set에 UUID 추가
+    logger.info(`UUID: ${uuid}에 대한 Redis 상태가 초기화되었고, 이메일 인덱스에 추가되었습니다.`);
 
     await insertMongoDB(uuid, [{
       type: 'metadata',
@@ -313,7 +314,51 @@ app.get('/api/llm-request/download-csv/:uuid', async (req: Request, res: Respons
   }
 });
 
+app.get('/api/user/info', async (req: Request, res: Response) => {
+  const { name, email } = req.query;
+
+  logger.info(`사용자 정보 배열 조회 요청: name=${name}, email=${email}`);
+
+  if (!name || !email) {
+    logger.warn('사용자 정보 조회 요청에 이름 또는 이메일이 누락되었습니다.');
+    res.status(400).send('이름과 이메일은 필수입니다.');
+  }
+
+  try {
+    const emailKey = `email:${email}`;
+    const uuids = await redis.smembers(emailKey);
+
+    const results = [];
+    for (const uuid of uuids) {
+      const data = await redis.hgetall(uuid);
+      if (data && data.name === name) {
+        results.push({
+          uuid: uuid,
+          name: data.name,
+          memo: data.memo,
+          email: data.email,
+          status: data.status,
+        });
+      }
+    }
+
+    if (results.length > 0) {
+      logger.info(`${results.length}개의 일치하는 사용자 정보를 찾았습니다.`);
+    } else {
+      logger.warn(`일치하는 요청을 찾지 못했습니다: name=${name}, email=${email}`);
+    }
+
+    res.json(results);
+
+  } catch (error) {
+    logger.error(`사용자 정보 조회 중 오류 발생: ${error}`);
+    res.status(500).send('서버 오류가 발생했습니다.');
+  }
+});
+
 app.listen(port, '0.0.0.0', () => {
   logger.info(`Server running at http://localhost:${port}`);
   startBackgroundTask();
 });
+
+startBackgroundTask();
