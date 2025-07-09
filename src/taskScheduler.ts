@@ -124,7 +124,7 @@ const startBackgroundTask = () => {
         await mongoClient.close();
       }
     }
-  }, 5 * 60 * 1000); // Run every 5 minutes
+  }, 60 * 1000); // Run every 1 minutes
 };
 
 export default startBackgroundTask;
