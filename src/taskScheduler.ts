@@ -22,7 +22,7 @@ const sendCompletionEmail = async (to: string, uuid: string, memo: string, dashb
       <p>요청 하신 LLM 작업이 완료되었습니다.</p>
       <p><strong>UUID:</strong> ${uuid}</p>
       <p><strong>Memo:</strong> ${memo}</p>
-      <p>대시보드에서 요청 결과를 확인하세요.: <a href="${dashboardUrl}">${dashboardUrl}</a></p>
+      <p>대시보드에서 요청 결과를 확인하세요.: <a href="${dashboardUrl}">LLM 요청 대시보드</a></p>
     ` + configs.mailConfigs.signature, // html body
   };
 
@@ -62,7 +62,7 @@ const startBackgroundTask = () => {
           if (hsetData && hsetData.status) {
             if (hsetData.status === 'success' && hsetData.email_sent !== 'sent') {
               logger.info(`Task for UUID: ${key} is successful. Sending email and cleaning up.`);
-              const dashboardUrl = 'YOUR_DASHBOARD_URL'; // TODO: Replace with your actual dashboard URL
+              const dashboardUrl = 'http://211.39.140.247:5173'; // TODO: Replace with your actual dashboard URL
               if (hsetData.email && hsetData.email_sent !== 'sent') {
                 await sendCompletionEmail(hsetData.email, key, hsetData.memo || '', dashboardUrl);
               } else if (hsetData.email_sent === 'sent') {
