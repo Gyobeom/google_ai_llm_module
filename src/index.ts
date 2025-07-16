@@ -149,7 +149,7 @@ app.post('/api/llm-request', upload.single('file'), async (req: Request, res: Re
     logger.info(`UUID: ${uuid}에 대한 요청 처리 시작`);
 
     // Initialize Redis state for this UUID
-    await redis.hset(uuid, 'total_tasks', 0, 'processed_task', 0, 'error_tasks', 0, 'cancel_tasks', 0, 'status', 'pending', 'name', name, 'memo', memo, 'email', email, 'email_sent', 'pending');
+    await redis.hset(uuid, 'total_tasks', 0, 'processed_task', 0, 'error_tasks', 0, 'cancel_tasks', 0, 'status', 'pending', 'name', name, 'memo', memo, 'email', email, 'prompt', prompt, 'email_sent', 'pending');
     await redis.sadd(`email:${email}`, uuid); // 이메일을 키로 사용하여 Set에 UUID 추가
     logger.info(`UUID: ${uuid}에 대한 Redis 상태가 초기화되었고, 이메일 인덱스에 추가되었습니다.`);
 
@@ -224,7 +224,7 @@ app.get('/api/llm-request/status', async (req: Request, res: Response) => {
       return;
     }
 
-    const { name, memo, processed_task, error_tasks, cancel_tasks, total_tasks, status } = hsetData;
+    const { name, memo, processed_task, error_tasks, cancel_tasks, total_tasks, status, prompt } = hsetData;
 
     mongoClient = new MongoClient(mongoUrl);
     await mongoClient.connect();
@@ -237,11 +237,11 @@ app.get('/api/llm-request/status', async (req: Request, res: Response) => {
       .toArray();
 
     const totalMongoDocuments = await collection.countDocuments({ result: { $exists: true } });
-
     res.json({
       uuid,
       name: name || '',
       memo: memo || '',
+      prompt: prompt,
       processed_tasks: parseInt(processed_task || '0', 10),
       error_tasks: parseInt(error_tasks || '0', 10),
       cancel_tasks: parseInt(cancel_tasks || '0', 10),
@@ -298,7 +298,7 @@ app.get('/api/llm-request/download-csv/:uuid', async (req: Request, res: Respons
     logger.info(`CSV 스트림 시작 (UUID: ${uuid})`);
     for await (const doc of cursor) {
       logger.info(`CSV용 문서 처리: ${JSON.stringify(doc)}`);
-      const { seq, context, result } = doc;
+      const { seq, context, prompt, result } = doc;
       stringifier.write({ seq, context, result });
     }
     stringifier.end();
