@@ -356,6 +356,65 @@ app.get('/api/user/info', async (req: Request, res: Response) => {
   }
 });
 
+app.delete('/api/llm-request/delete', async (req: Request, res: Response) => {
+  const { email, uuid } = req.body;
+
+  logger.info(`LLM 요청 삭제 요청 접수 (UUID: ${uuid}, Email: ${email})`);
+
+  if (!email || !uuid) {
+    logger.warn('삭제 요청에 이메일 또는 UUID가 누락되었습니다.');
+    res.status(400).send('이메일과 UUID가 필요합니다.');
+  }
+
+  let mongoClient: MongoClient | undefined;
+  try {
+    const status = await redis.hget(uuid, 'status');
+
+    if (!status) {
+      logger.warn(`Redis에서 UUID: ${uuid}에 대한 상태 정보를 찾을 수 없습니다.`);
+      res.status(404).send('UUID를 찾을 수 없습니다.');
+    }
+
+    if (status !== 'success') {
+      logger.warn(`UUID: ${uuid}의 상태가 'success'가 아니므로 삭제할 수 없습니다 (현재 상태: ${status}).`);
+      res.status(400).send('요청이 아직 처리 중이므로 삭제할 수 없습니다.');
+    }
+
+    logger.info(`UUID: ${uuid} 삭제 절차 시작 (상태: ${status}).`);
+
+    // 1. Redis에서 해시 삭제
+    await redis.del(uuid);
+    logger.info(`Redis에서 UUID 해시 삭제 완료: ${uuid}`);
+
+    // 2. Redis의 이메일 Set에서 UUID 멤버 삭제
+    await redis.srem(`email:${email}`, uuid);
+    logger.info(`Redis의 이메일 집합에서 UUID 멤버 삭제 완료: email:${email}, member:${uuid}`);
+
+    // 3. MongoDB에서 컬렉션 삭제
+    mongoClient = new MongoClient(mongoUrl);
+    await mongoClient.connect();
+    const db = mongoClient.db(dbName);
+    await db.collection(uuid).drop();
+    logger.info(`MongoDB에서 컬렉션 삭제 완료: ${uuid}`);
+
+    res.send({ message: `요청(UUID: ${uuid})이 성공적으로 삭제되었습니다.` });
+    logger.info(`UUID: ${uuid}에 대한 삭제 요청이 성공적으로 처리되었습니다.`);
+
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('ns not found')) {
+      logger.warn(`MongoDB 컬렉션 '${uuid}'을(를) 찾을 수 없어 삭제하지 못했습니다. 이미 삭제되었을 수 있습니다.`);
+      res.send({ message: `요청(UUID: ${uuid})이 성공적으로 삭제되었거나 이미 삭제되었습니다.` });
+    } else {
+      logger.error(`UUID: ${uuid}에 대한 요청 삭제 중 오류 발생: ${error}`);
+      res.status(500).send('요청 삭제 중 오류가 발생했습니다.');
+    }
+  } finally {
+    if (mongoClient) {
+      await mongoClient.close();
+    }
+  }
+});
+
 app.listen(port, '0.0.0.0', () => {
   logger.info(`Server running at http://localhost:${port}`);
   startBackgroundTask();
