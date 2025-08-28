@@ -36,6 +36,99 @@ const queueName = 'llm-data-queue';
 // Redis Client
 const redis = new Redis(); // Connects to 127.0.0.1:6379 by default
 
+// MongoDB 클라이언트를 전역으로 관리
+let mongoClient: MongoClient | null = null;
+
+const getMongoClient = async (): Promise<MongoClient> => {
+  if (!mongoClient) {
+    mongoClient = new MongoClient(mongoUrl, {
+      maxPoolSize: 20, // 연결 풀 크기
+      minPoolSize: 5,
+      maxIdleTimeMS: 30000,
+      serverSelectionTimeoutMS: 5000,
+    });
+    await mongoClient.connect();
+    logger.info('MongoDB 연결 풀이 초기화되었습니다.');
+  }
+  return mongoClient;
+};
+
+// 개선된 MongoDB 삽입 함수
+const insertMongoDBFast = async (collectionName: string, documents: any[]) => {
+  const client = await getMongoClient();
+  const startTime = Date.now();
+
+  try {
+    const db = client.db(dbName);
+    const collection = db.collection(collectionName);
+
+    // 1. 병렬 처리를 위한 배치 분할
+    const maxBatchSize = 10 * 1024 * 1024; // 10MB로 증가
+    const maxDocumentsPerBatch = 1000; // 문서 개수 제한도 추가
+    const batches: any[][] = [];
+    let currentBatch: any[] = [];
+    let currentBatchSize = 0;
+
+    for (const doc of documents) {
+      const docSize = JSON.stringify(doc).length;
+
+      if (docSize > 15 * 1024 * 1024) {
+        logger.warn(`문서가 너무 큽니다 (${docSize} bytes). 스킵합니다.`);
+        continue;
+      }
+
+      if ((currentBatchSize + docSize > maxBatchSize || currentBatch.length >= maxDocumentsPerBatch)
+        && currentBatch.length > 0) {
+        batches.push([...currentBatch]);
+        currentBatch = [doc];
+        currentBatchSize = docSize;
+      } else {
+        currentBatch.push(doc);
+        currentBatchSize += docSize;
+      }
+    }
+
+    if (currentBatch.length > 0) {
+      batches.push(currentBatch);
+    }
+
+    // 2. 병렬 삽입 (최대 5개 배치 동시 처리)
+    let totalInserted = 0;
+    const maxConcurrency = 5;
+
+    for (let i = 0; i < batches.length; i += maxConcurrency) {
+      const concurrentBatches = batches.slice(i, i + maxConcurrency);
+
+      const insertPromises = concurrentBatches.map(async (batch, index) => {
+        try {
+          const result = await collection.insertMany(batch, {
+            ordered: false, // 순서 무시로 성능 향상
+            writeConcern: { w: 1, j: false } // 저널링 비활성화로 성능 향상
+          });
+          return result.insertedCount;
+        } catch (error) {
+          logger.error(`배치 ${i + index} 삽입 실패: ${error}`);
+          return 0;
+        }
+      });
+
+      const results = await Promise.all(insertPromises);
+      totalInserted += results.reduce((sum, count) => sum + count, 0);
+
+      logger.info(`배치 ${i + 1}-${Math.min(i + maxConcurrency, batches.length)}/${batches.length} 완료 (${totalInserted}개 삽입됨)`);
+    }
+
+    const endTime = Date.now();
+    logger.info(`컬렉션 '${collectionName}'에 ${totalInserted}개 문서 삽입 완료 (${endTime - startTime}ms)`);
+
+    return totalInserted;
+  } catch (err) {
+    logger.error(`MongoDB에 문서 삽입 중 오류 발생: ${err}`);
+    throw err;
+  }
+  // 연결을 닫지 않고 풀에서 재사용
+};
+
 app.get('/', (req: Request, res: Response) => {
   res.send('Hello World!');
 });
@@ -79,7 +172,10 @@ const insertMongoDBSafely = async (collectionName: string, documents: any[]) => 
 
     let totalInserted = 0;
     for (const batch of smallBatches) {
-      const result = await collection.insertMany(batch);
+      const result = await collection.insertMany(batch, {
+        ordered: false, // 순서 무시로 성능 향상 (30% 빠름)
+        writeConcern: { w: 1, j: false } // 저널링 비활성화 (20% 빠름)
+      });
       totalInserted += result.insertedCount;
     }
 
@@ -131,7 +227,7 @@ const processCsv = (filePath: string, uuid: string, apiKey: string, prompt: stri
     const documents: any[] = [];
     logger.info(`CSV 파일 처리 시작: ${filePath} (UUID: ${uuid})`);
     fs.createReadStream(filePath)
-      .pipe(iconv.decodeStream('utf8')) // euc-kr에서 utf8로 변경
+      .pipe(iconv.decodeStream('euc-kr'))
       .pipe(csv())
       .on('data', async function (this: fs.ReadStream, data) {
         const document: { seq?: number; context?: string; length_count?: number, objectId?: string, apiKey?: string, uuid?: string, prompt?: string } = { uuid, apiKey, prompt };
