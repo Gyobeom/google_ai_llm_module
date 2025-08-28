@@ -245,8 +245,7 @@ const processCsv = (filePath: string, uuid: string, apiKey: string, prompt: stri
         documents.push(document);
         totalTasks++;
 
-        // 배치 크기를 50으로 줄이기 (기존 100에서)
-        if (documents.length >= 50) {
+        if (documents.length >= 100) {
           logger.info(`CSV 데이터 일시 중지 및 ${documents.length}개 문서 디스패치 (UUID: ${uuid})`);
           this.pause();
           await saveAndDispatchMessages(uuid, documents);
