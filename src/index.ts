@@ -227,7 +227,7 @@ const processCsv = (filePath: string, uuid: string, apiKey: string, prompt: stri
     const documents: any[] = [];
     logger.info(`CSV 파일 처리 시작: ${filePath} (UUID: ${uuid})`);
     fs.createReadStream(filePath)
-      .pipe(iconv.decodeStream('euc-kr'))
+      .pipe(iconv.decodeStream('utf8'))
       .pipe(csv())
       .on('data', async function (this: fs.ReadStream, data) {
         const document: { seq?: number; context?: string; length_count?: number, objectId?: string, apiKey?: string, uuid?: string, prompt?: string } = { uuid, apiKey, prompt };
