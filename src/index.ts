@@ -15,9 +15,15 @@ import crypto from 'crypto';
 
 const app = express();
 const port = 3001;
-app.use(express.json());
+app.use(express.json({ limit: '10gb' }));
+app.use(express.urlencoded({ extended: true, limit: '10gb' }));
 app.use(cors());
-const upload = multer({ dest: 'uploads/' });
+const upload = multer({
+  dest: 'uploads/',
+  limits: {
+    fileSize: 1024 * 1024 * 1024 * 10 // 10GB
+  }
+});
 
 // MongoDB Connection URL
 const mongoUrl = 'mongodb://localhost:27017';
@@ -34,22 +40,58 @@ app.get('/', (req: Request, res: Response) => {
   res.send('Hello World!');
 });
 
-const insertMongoDB = async (collectionName: string, documents: any) => {
+const insertMongoDBSafely = async (collectionName: string, documents: any[]) => {
   const client = new MongoClient(mongoUrl);
   try {
     logger.info(`MongoDB에 연결하여 컬렉션 '${collectionName}'에 문서 삽입을 시도합니다.`);
     await client.connect();
     const db = client.db(dbName);
     const collection = db.collection(collectionName);
-    const result = await collection.insertMany(documents);
-    logger.info(`컬렉션 '${collectionName}'에 ${result.insertedCount}개의 문서가 성공적으로 삽입되었습니다.`);
+
+    // 큰 문서들을 개별적으로 처리
+    const smallBatches: any[][] = [];
+    let currentBatch: any[] = [];
+    let currentBatchSize = 0;
+    const maxBatchSize = 15 * 1024 * 1024; // 15MB (안전 마진)
+
+    for (const doc of documents) {
+      const docSize = JSON.stringify(doc).length;
+
+      // 개별 문서가 너무 큰 경우 경고 및 스킵
+      if (docSize > 15 * 1024 * 1024) {
+        logger.warn(`문서가 너무 큽니다 (${docSize} bytes). 스킵합니다.`);
+        continue;
+      }
+
+      if (currentBatchSize + docSize > maxBatchSize && currentBatch.length > 0) {
+        smallBatches.push([...currentBatch]);
+        currentBatch = [doc];
+        currentBatchSize = docSize;
+      } else {
+        currentBatch.push(doc);
+        currentBatchSize += docSize;
+      }
+    }
+
+    if (currentBatch.length > 0) {
+      smallBatches.push(currentBatch);
+    }
+
+    let totalInserted = 0;
+    for (const batch of smallBatches) {
+      const result = await collection.insertMany(batch);
+      totalInserted += result.insertedCount;
+    }
+
+    logger.info(`컬렉션 '${collectionName}'에 ${totalInserted}개의 문서가 성공적으로 삽입되었습니다.`);
   } catch (err) {
     logger.error(`MongoDB에 문서 삽입 중 오류 발생: ${err}`);
+    throw err;
   } finally {
     await client.close();
     logger.info('MongoDB 연결이 종료되었습니다.');
   }
-}
+};
 
 const sendToRabbitMQ = async (messages: any[]) => {
   let connection;
@@ -79,7 +121,7 @@ const sendToRabbitMQ = async (messages: any[]) => {
 };
 
 async function saveAndDispatchMessages(collectionName: string, messages: any[]) {
-  await insertMongoDB(collectionName, messages);
+  await insertMongoDBSafely(collectionName, messages);
   await sendToRabbitMQ(messages);
 }
 
@@ -89,7 +131,7 @@ const processCsv = (filePath: string, uuid: string, apiKey: string, prompt: stri
     const documents: any[] = [];
     logger.info(`CSV 파일 처리 시작: ${filePath} (UUID: ${uuid})`);
     fs.createReadStream(filePath)
-      .pipe(iconv.decodeStream('euc-kr'))
+      .pipe(iconv.decodeStream('utf8')) // euc-kr에서 utf8로 변경
       .pipe(csv())
       .on('data', async function (this: fs.ReadStream, data) {
         const document: { seq?: number; context?: string; length_count?: number, objectId?: string, apiKey?: string, uuid?: string, prompt?: string } = { uuid, apiKey, prompt };
@@ -97,12 +139,18 @@ const processCsv = (filePath: string, uuid: string, apiKey: string, prompt: stri
           document.seq = data.seq;
         }
         if (data.context) {
-          document.context = data.context;
+          // 큰 텍스트 데이터를 잘라내기 (예: 1MB 제한)
+          const maxContextSize = 1024 * 1024; // 1MB
+          document.context = data.context.length > maxContextSize
+            ? data.context.substring(0, maxContextSize) + '...[truncated]'
+            : data.context;
           document.length_count = data.context.length;
         }
         documents.push(document);
         totalTasks++;
-        if (documents.length > 100) {
+
+        // 배치 크기를 50으로 줄이기 (기존 100에서)
+        if (documents.length >= 50) {
           logger.info(`CSV 데이터 일시 중지 및 ${documents.length}개 문서 디스패치 (UUID: ${uuid})`);
           this.pause();
           await saveAndDispatchMessages(uuid, documents);
@@ -153,7 +201,7 @@ app.post('/api/llm-request', upload.single('file'), async (req: Request, res: Re
     await redis.sadd(`email:${email}`, uuid); // 이메일을 키로 사용하여 Set에 UUID 추가
     logger.info(`UUID: ${uuid}에 대한 Redis 상태가 초기화되었고, 이메일 인덱스에 추가되었습니다.`);
 
-    await insertMongoDB(uuid, [{
+    await insertMongoDBSafely(uuid, [{
       type: 'metadata',
       name,
       memo,
