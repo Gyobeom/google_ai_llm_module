@@ -348,6 +348,7 @@ app.get('/api/llm-request/status', async (req: Request, res: Response) => {
   const page = parseInt(req.query.page as string) || 1;
   const limit = parseInt(req.query.limit as string) || 10;
   const skip = (page - 1) * limit;
+  const result_status = req.query.result_status as string;
 
   logger.info(`LLM 요청 상태 조회 요청 접수 (UUID: ${uuid}, 페이지: ${page}, 제한: ${limit})`);
 
@@ -380,10 +381,18 @@ app.get('/api/llm-request/status', async (req: Request, res: Response) => {
     const db = mongoClient.db(dbName);
     const collection = db.collection(uuid);
 
-    const mongoData = await collection.find({ result: { $exists: true } })
-      .skip(skip)
-      .limit(limit)
-      .toArray();
+    let mongoData: any[] = [];
+    if (result_status === 'success') {
+      mongoData = await collection.find({ result: { $exists: true } })
+        .skip(skip)
+        .limit(limit)
+        .toArray();
+    } else {
+      mongoData = await collection.find({ error_result: { $exists: true } })
+        .skip(skip)
+        .limit(limit)
+        .toArray();
+    }
 
     const totalMongoDocuments = await collection.countDocuments({ result: { $exists: true } });
     res.json({
