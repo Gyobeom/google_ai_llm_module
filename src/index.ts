@@ -344,35 +344,41 @@ app.post('/api/llm-request/cancel', async (req: Request, res: Response) => {
 });
 
 app.get('/api/llm-request/status', async (req: Request, res: Response) => {
-  const { uuid } = req.query;
+  const uuid = req.query.uuid as string;
   const page = parseInt(req.query.page as string) || 1;
   const limit = parseInt(req.query.limit as string) || 10;
   const skip = (page - 1) * limit;
 
   logger.info(`LLM 요청 상태 조회 요청 접수 (UUID: ${uuid}, 페이지: ${page}, 제한: ${limit})`);
 
-  if (!uuid) {
-    logger.warn('상태 조회 요청에 UUID가 누락되었습니다.');
-    res.status(400).send('UUID가 필요합니다.');
+  if (!uuid || typeof uuid !== 'string') {
+    logger.warn('상태 조회 요청에 UUID가 누락되었거나 잘못된 형식입니다.');
+    res.status(400).send('유효한 UUID가 필요합니다.');
     return;
   }
 
   let mongoClient: MongoClient | undefined;
   try {
-    const hsetData = await redis.hgetall(uuid as string);
+    const hgetData = await redis.hgetall(uuid);
 
-    if (Object.keys(hsetData).length === 0) {
+    if (Object.keys(hgetData).length === 0) {
       logger.warn(`Redis에서 UUID: ${uuid}에 대한 상태 정보를 찾을 수 없습니다.`);
       res.status(404).send('UUID를 찾을 수 없습니다.');
       return;
     }
 
-    const { name, memo, processed_task, error_tasks, cancel_tasks, total_tasks, status, prompt } = hsetData;
+    const { name, memo, processed_task, error_tasks, cancel_tasks, total_tasks, status, prompt } = hgetData;
+
+    //완료 처리 체크
+    if (parseInt(processed_task) + parseInt(error_tasks) === parseInt(total_tasks) && status != 'success') {
+      await redis.hset(uuid, 'status', 'success');
+      logger.info(`All tasks for uuid ${uuid} completed. Status set to 'success'.`);
+    }
 
     mongoClient = new MongoClient(mongoUrl);
     await mongoClient.connect();
     const db = mongoClient.db(dbName);
-    const collection = db.collection(uuid as string);
+    const collection = db.collection(uuid);
 
     const mongoData = await collection.find({ result: { $exists: true } })
       .skip(skip)
