@@ -382,19 +382,21 @@ app.get('/api/llm-request/status', async (req: Request, res: Response) => {
     const collection = db.collection(uuid);
 
     let mongoData: any[] = [];
+    let totalMongoDocuments = 0;
     if (result_status === 'success') {
+      totalMongoDocuments = await collection.countDocuments({ result: { $exists: true } });
       mongoData = await collection.find({ result: { $exists: true } })
         .skip(skip)
         .limit(limit)
         .toArray();
     } else {
+      totalMongoDocuments = await collection.countDocuments({ error_result: { $exists: true } });
       mongoData = await collection.find({ error_result: { $exists: true } })
         .skip(skip)
         .limit(limit)
         .toArray();
     }
 
-    const totalMongoDocuments = await collection.countDocuments({ result: { $exists: true } });
     res.json({
       uuid,
       name: name || '',
