@@ -10,3 +10,7 @@ uploads/
 
 # Build artifacts
 dist/
+
+# Environment files
+.env
+.env.local

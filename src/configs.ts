@@ -1,9 +1,31 @@
+import dotenv from 'dotenv';
+
+dotenv.config();
+
 export const configs = {
+  server: {
+    port: Number(process.env.PORT || 3001),
+  },
+  mongo: {
+    url: process.env.MONGO_URL || 'mongodb://localhost:27017',
+    dbName: process.env.MONGO_DB_NAME || 'llm_results',
+  },
+  rabbitmq: {
+    url: process.env.RABBITMQ_URL || 'amqp://localhost',
+    queueName: process.env.RABBITMQ_QUEUE || 'llm-data-queue',
+  },
+  redis: {
+    host: process.env.REDIS_HOST || '127.0.0.1',
+    port: Number(process.env.REDIS_PORT || 6379),
+  },
+  dashboard: {
+    url: process.env.DASHBOARD_URL || 'http://localhost:5173',
+  },
   mailConfigs: {
-    service: 'gmail',
-    user: 'gbl0915@wisenut.co.kr',
-    pass: 'feje vemo gmrj rmyh',  // Google 앱 비밀번호 사용
-    receiverEmail: 'gbl0915@wisenut.co.kr',
+    service: process.env.MAIL_SERVICE || 'gmail',
+    user: process.env.MAIL_USER || '',
+    pass: process.env.MAIL_PASS || '',
+    receiverEmail: process.env.MAIL_RECEIVER_EMAIL || '',
     signature: `
   <br><br>
   <div>
@@ -50,8 +72,8 @@ export const configs = {
   `
   },
   wikiUser: {
-    id: 'Eric B. Duong'
+    id: 'Eric B. Duong',
   },
   monitoringPeriod: 7,
   revisionPeriod: 1,
-}
+};

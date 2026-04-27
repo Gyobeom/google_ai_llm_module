@@ -11,10 +11,11 @@ import startBackgroundTask from './taskScheduler';
 import cors from 'cors';
 import { stringify } from 'csv-stringify';
 import crypto from 'crypto';
+import { configs } from './configs';
 
 
 const app = express();
-const port = 3001;
+const port = configs.server.port;
 app.use(express.json({ limit: '10gb' }));
 app.use(express.urlencoded({ extended: true, limit: '10gb' }));
 app.use(cors());
@@ -26,15 +27,18 @@ const upload = multer({
 });
 
 // MongoDB Connection URL
-const mongoUrl = 'mongodb://localhost:27017';
-const dbName = 'llm_results';
+const mongoUrl = configs.mongo.url;
+const dbName = configs.mongo.dbName;
 
 // RabbitMQ Connection URL and Queue Name
-const rabbitmqUrl = 'amqp://localhost';
-const queueName = 'llm-data-queue';
+const rabbitmqUrl = configs.rabbitmq.url;
+const queueName = configs.rabbitmq.queueName;
 
 // Redis Client
-const redis = new Redis(); // Connects to 127.0.0.1:6379 by default
+const redis = new Redis({
+  host: configs.redis.host,
+  port: configs.redis.port,
+});
 
 // MongoDB 클라이언트를 전역으로 관리
 let mongoClient: MongoClient | null = null;

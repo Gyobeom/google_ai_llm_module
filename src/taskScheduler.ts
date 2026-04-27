@@ -35,9 +35,12 @@ const sendCompletionEmail = async (to: string, uuid: string, memo: string, dashb
   }
 };
 
-const redis = new Redis(); // Connects to 127.0.0.1:6379 by default
-const mongoUrl = 'mongodb://localhost:27017';
-const dbName = 'llm_results';
+const redis = new Redis({
+  host: configs.redis.host,
+  port: configs.redis.port,
+});
+const mongoUrl = configs.mongo.url;
+const dbName = configs.mongo.dbName;
 
 const startBackgroundTask = () => {
   logger.info('요청 태스크 수행 완료 백그라운드 체크...');
@@ -61,7 +64,7 @@ const startBackgroundTask = () => {
             if (hsetData && hsetData.status) {
               if (hsetData.status === 'success' && hsetData.email_sent !== 'sent') {
                 logger.info(`작업-UUID: ${key} 요청 수행 완료 됐습니다. 이메일 발송을 진행합니다.`);
-                const dashboardUrl = 'http://211.39.140.247:5173'; // TODO: Replace with your actual dashboard URL
+                const dashboardUrl = configs.dashboard.url;
                 if (hsetData.email) {
                   await sendCompletionEmail(hsetData.email, key, hsetData.memo || '', dashboardUrl);
                 } else if (hsetData.email_sent === 'sent') {

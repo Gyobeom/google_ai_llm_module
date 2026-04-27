@@ -43,13 +43,40 @@ CSV 파일을 업로드해 LLM 작업 요청을 생성하고, 요청별 상태�
 npm install
 ```
 
-### 2) 개발 모드 실행
+### 2) 환경 변수 설정
+
+```bash
+cp .env.example .env
+```
+
+`.env`에 실제 운영/개발 값을 채워주세요.
+
+### 환경 변수 목록
+
+| 변수명 | 기본값 | 설명 |
+|---|---|---|
+| `PORT` | `3001` | API 서버 포트 |
+| `MONGO_URL` | `mongodb://localhost:27017` | MongoDB 연결 URL |
+| `MONGO_DB_NAME` | `llm_results` | MongoDB 데이터베이스 이름 |
+| `RABBITMQ_URL` | `amqp://localhost` | RabbitMQ 연결 URL |
+| `RABBITMQ_QUEUE` | `llm-data-queue` | 메시지 발행 큐 이름 |
+| `REDIS_HOST` | `127.0.0.1` | Redis 호스트 |
+| `REDIS_PORT` | `6379` | Redis 포트 |
+| `MAIL_SERVICE` | `gmail` | Nodemailer 서비스 이름 |
+| `MAIL_USER` | 없음 | 메일 발신 계정 |
+| `MAIL_PASS` | 없음 | 메일 앱 비밀번호(또는 SMTP 비밀번호) |
+| `MAIL_RECEIVER_EMAIL` | 없음 | 기본 수신자 이메일 |
+| `DASHBOARD_URL` | `http://localhost:5173` | 완료 알림 메일에 포함되는 대시보드 URL |
+
+> `MAIL_USER`, `MAIL_PASS`는 민감 정보이므로 절대 Git에 커밋하지 마세요.
+
+### 3) 개발 모드 실행
 
 ```bash
 npm run dev
 ```
 
-### 3) 빌드 후 실행
+### 4) 빌드 후 실행
 
 ```bash
 npm run build
@@ -144,5 +171,6 @@ npm start
 
 ## 주의사항
 
-- 현재 코드 기준으로 DB/Queue/메일 설정이 하드코딩되어 있습니다. 운영 환경에서는 반드시 환경 변수(`.env`) 기반으로 분리하세요.
-- `src/configs.ts` 내 메일 계정 정보는 민감 정보이므로 저장소에 직접 포함하지 않는 구성이 필요합니다.
+- 민감 정보(DB/Queue/메일 계정/비밀번호)는 반드시 `.env`로 관리하고 저장소에는 커밋하지 마세요.
+- 기본 환경 변수 템플릿은 `.env.example`을 참고하세요.
+- 기존에 코드에 노출된 비밀번호/토큰이 있었다면 즉시 폐기(회전) 후 새 값으로 교체하세요.
